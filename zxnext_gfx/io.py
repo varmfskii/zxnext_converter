@@ -92,11 +92,13 @@ def fit_image_to_target(
 ) -> Image.Image:
     """Fit an image into a width x height canvas using a named scaling mode.
 
-    full-fit stretches to the canvas; every other mode keeps the aspect ratio.
-    placement (center, nw, north, ne, east, se, south, sw, west) sets where the
-    image sits on the canvas when it is cropped or padded.  pixel_aspect is the
-    display width/height multiplier of one screen pixel (e.g. (1, 2) for SL2
-    640x256, (2, 1) for SHR) so non-square pixels keep the image proportions.
+    full-fit stretches to the canvas and ignores placement; every other mode
+    keeps the aspect ratio.  none skips resampling, keeps the original pixels
+    and ignores pixel_aspect.  placement (center, nw, north, ne, east, se,
+    south, sw, west) sets where the image sits on the canvas when it is cropped
+    or padded.  pixel_aspect is the display width/height multiplier of one
+    screen pixel (e.g. (1, 2) for SL2 640x256, (2, 1) for SHR) so non-square
+    pixels keep the image proportions.
     """
     if scaling not in SCALING_MODES:
         raise ValueError(f"Unknown scaling mode '{scaling}' (choose from {', '.join(SCALING_MODES)})")
