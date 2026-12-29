@@ -8,7 +8,10 @@ from zxnext_gfx import (
     DEFAULT_TS2068_BRIGHT_BLACK,
     MAX_PALETTE_COLORS,
     MAX_ULA_PALETTE_ENTRIES,
+    PLACEMENTS,
+    RESAMPLING_MODES,
     RGB,
+    SCALING_MODES,
     ULANEXT_TIERS,
     build_9bit_helper_image,
     build_classic_16_palette,
@@ -21,7 +24,6 @@ from zxnext_gfx import (
     build_ulaplus_palette_from_pairs,
     choose_attributes,
     choose_shr_two_colors,
-    crop_to_aspect_ratio,
     dither_error_diffusion,
     dither_indexed_8bit,
     dither_nibble_packed,
@@ -30,6 +32,7 @@ from zxnext_gfx import (
     encode_palette_bytes,
     expand_attributes_to_scanlines,
     find_unconstrained_best_pairs,
+    fit_image_to_target,
     load_external_palette,
     load_image,
     pack_mc_screen,
@@ -75,6 +78,15 @@ def target_dimensions_for_mode(mode: str, sl2_res: str) -> tuple[int, int]:
     if mode in ("slr", "rad"):
         return 128, 96
     return 256, 192
+
+
+def pixel_aspect_for_mode(mode: str, sl2_res: str) -> tuple[float, float]:
+    """Display width/height multiplier of one screen pixel (compensates non-square pixels)."""
+    if mode == "shr":
+        return 2.0, 1.0
+    if mode == "sl2" and sl2_res == "640x256":
+        return 1.0, 2.0
+    return 1.0, 1.0
 
 
 def crop_aspect_for_target(mode: str, sl2_res: str, width: int, height: int) -> tuple[int, int]:
@@ -445,6 +457,33 @@ def add_common_io_and_dither_args(
         help="Save converted preview image.",
     )
     parser.add_argument(
+        "--scaling",
+        choices=SCALING_MODES,
+        default="fit-max",
+        metavar="MODE",
+        help=(
+            "How the image fits the screen: none, fit-width, fit-height, full-fit (stretch), "
+            "compromise, fit-min, or fit-max (default). All except full-fit keep the aspect ratio."
+        ),
+    )
+    parser.add_argument(
+        "--resample",
+        choices=RESAMPLING_MODES,
+        default="bicubic",
+        metavar="ALGO",
+        help="Scaling algorithm: nearest, bilinear, or bicubic (default).",
+    )
+    parser.add_argument(
+        "--placement",
+        choices=PLACEMENTS,
+        default="center",
+        metavar="POS",
+        help=(
+            "Where the image sits after fitting: center (default), nw, north, ne, east, "
+            "se, south, sw, or west."
+        ),
+    )
+    parser.add_argument(
         "-s", "--show",
         nargs="?",
         const=1,
@@ -627,9 +666,15 @@ def convert_with_options(args: argparse.Namespace, fixed_mode: str | None = None
     for input_path in args.input_files:
         image = load_image(input_path)
         target_w, target_h = target_dimensions_for_mode(mode, sl2_res)
-        crop_w, crop_h = crop_aspect_for_target(mode, sl2_res, target_w, target_h)
-        cropped = crop_to_aspect_ratio(image, target_width=crop_w, target_height=crop_h)
-        scaled = resize_image(cropped, width=target_w, height=target_h)
+        scaled = fit_image_to_target(
+            image,
+            target_w,
+            target_h,
+            scaling=getattr(args, "scaling", "fit-max"),
+            resample=getattr(args, "resample", "bicubic"),
+            placement=getattr(args, "placement", "center"),
+            pixel_aspect=pixel_aspect_for_mode(mode, sl2_res),
+        )
 
         ink_bank: list[RGB] = []
         paper_bank: list[RGB] = []

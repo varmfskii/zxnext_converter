@@ -17,6 +17,7 @@ from zxnext_convert import (
     MODE_EXTENSIONS,
     convert_with_options,
 )
+from zxnext_gfx import PLACEMENTS, RESAMPLING_MODES, SCALING_MODES
 
 VIEWPORT_W = 640
 VIEWPORT_H = 512
@@ -99,6 +100,9 @@ class ZXNextGUI(tk.Tk):
         self.output_dir = tk.StringVar()
         self.mode = tk.StringVar(value="scr")
         self.sl2_res = tk.StringVar(value="256x192")
+        self.scaling = tk.StringVar(value="fit-max")
+        self.resample = tk.StringVar(value="bicubic")
+        self.placement = tk.StringVar(value="center")
 
         self.dither = tk.StringVar(value="bayer")
         self.dither_engine = tk.StringVar(value="auto")
@@ -205,6 +209,7 @@ class ZXNextGUI(tk.Tk):
         nb.pack(fill=tk.X)
 
         self._build_files_io_tab(nb)
+        self._build_scaling_tab(nb)
         self._build_mode_tab(nb)
         self._build_dither_tab(nb)
         self._build_palette_tab(nb)
@@ -248,6 +253,29 @@ class ZXNextGUI(tk.Tk):
         ttk.Label(row1, text="Dir (-D):").grid(row=0, column=3, sticky="w")
         ttk.Entry(row1, textvariable=self.output_dir).grid(row=0, column=4, sticky="ew", padx=4)
         ttk.Button(row1, text="…", width=3, command=self._browse_output_dir).grid(row=0, column=5)
+
+    def _build_scaling_tab(self, nb: ttk.Notebook) -> None:
+        tab = ttk.Frame(nb, padding=8)
+        nb.add(tab, text="Scaling")
+
+        ttk.Label(tab, text="Size (--scaling):").grid(row=0, column=0, sticky="w")
+        self.scaling_cb = ttk.Combobox(
+            tab, textvariable=self.scaling, values=SCALING_MODES, state="readonly", width=12
+        )
+        self.scaling_cb.grid(row=0, column=1, sticky="w", padx=(4, 12))
+        self.scaling_cb.bind("<<ComboboxSelected>>", lambda _e: self._update_control_states())
+
+        ttk.Label(tab, text="Algorithm (--resample):").grid(row=0, column=2, sticky="w")
+        self.resample_cb = ttk.Combobox(
+            tab, textvariable=self.resample, values=RESAMPLING_MODES, state="readonly", width=10
+        )
+        self.resample_cb.grid(row=0, column=3, sticky="w", padx=(4, 12))
+
+        ttk.Label(tab, text="Placement (--placement):").grid(row=0, column=4, sticky="w")
+        self.placement_cb = ttk.Combobox(
+            tab, textvariable=self.placement, values=PLACEMENTS, state="readonly", width=8
+        )
+        self.placement_cb.grid(row=0, column=5, sticky="w", padx=4)
 
     def _build_mode_tab(self, nb: ttk.Notebook) -> None:
         tab = ttk.Frame(nb, padding=8)
@@ -489,6 +517,10 @@ class ZXNextGUI(tk.Tk):
         self.pal_append_chk.config(state=tk.NORMAL if mode in ("sl2", "slr", "rad") else tk.DISABLED)
         self.hires_attr_chk.config(state=tk.NORMAL if mode == "shr" else tk.DISABLED)
 
+        scaling = self.scaling.get()
+        self.resample_cb.config(state=tk.DISABLED if scaling == "none" else "readonly")
+        self.placement_cb.config(state=tk.DISABLED if scaling == "full-fit" else "readonly")
+
         ulanext_on = self.ula_ext.get() == "ulanext"
         self.ink_entry.config(state=tk.NORMAL if ulanext_on else tk.DISABLED)
         self.paper_entry.config(state=tk.NORMAL if ulanext_on else tk.DISABLED)
@@ -532,6 +564,9 @@ class ZXNextGUI(tk.Tk):
             output=None if dry_run else output_file,
             output_dir=None if dry_run else (Path(self.output_dir.get().strip()) if self.output_dir.get().strip() else None),
             mode=self.mode.get(),
+            scaling=self.scaling.get(),
+            resample=self.resample.get(),
+            placement=self.placement.get(),
             dither=self.dither.get(),
             dither_engine=self.dither_engine.get(),
             dither_gamma=self.dither_gamma.get(),

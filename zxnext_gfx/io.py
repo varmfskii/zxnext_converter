@@ -55,6 +55,96 @@ def resize_image(
     return image.resize((width, height), resample=resample)
 
 
+SCALING_MODES = ("none", "fit-width", "fit-height", "full-fit", "compromise", "fit-min", "fit-max")
+
+RESAMPLING_MODES = ("nearest", "bilinear", "bicubic")
+
+_RESAMPLE_FILTERS = {
+    "nearest": Image.Resampling.NEAREST,
+    "bilinear": Image.Resampling.BILINEAR,
+    "bicubic": Image.Resampling.BICUBIC,
+}
+
+PLACEMENTS = ("center", "nw", "north", "ne", "east", "se", "south", "sw", "west")
+
+_PLACEMENT_ANCHORS = {
+    "nw": (0.0, 0.0),
+    "north": (0.5, 0.0),
+    "ne": (1.0, 0.0),
+    "west": (0.0, 0.5),
+    "center": (0.5, 0.5),
+    "east": (1.0, 0.5),
+    "sw": (0.0, 1.0),
+    "south": (0.5, 1.0),
+    "se": (1.0, 1.0),
+}
+
+
+def fit_image_to_target(
+    image: Image.Image,
+    width: int,
+    height: int,
+    scaling: str = "fit-max",
+    resample: str | Image.Resampling = "bicubic",
+    placement: str = "center",
+    pixel_aspect: tuple[float, float] = (1.0, 1.0),
+    background: RGB = (0, 0, 0),
+) -> Image.Image:
+    """Fit an image into a width x height canvas using a named scaling mode.
+
+    full-fit stretches to the canvas; every other mode keeps the aspect ratio.
+    placement (center, nw, north, ne, east, se, south, sw, west) sets where the
+    image sits on the canvas when it is cropped or padded.  pixel_aspect is the
+    display width/height multiplier of one screen pixel (e.g. (1, 2) for SL2
+    640x256, (2, 1) for SHR) so non-square pixels keep the image proportions.
+    """
+    if scaling not in SCALING_MODES:
+        raise ValueError(f"Unknown scaling mode '{scaling}' (choose from {', '.join(SCALING_MODES)})")
+    if placement not in PLACEMENTS:
+        raise ValueError(f"Unknown placement '{placement}' (choose from {', '.join(PLACEMENTS)})")
+    if isinstance(resample, str):
+        if resample not in RESAMPLING_MODES:
+            raise ValueError(f"Unknown resample mode '{resample}' (choose from {', '.join(RESAMPLING_MODES)})")
+        resample_filter = _RESAMPLE_FILTERS[resample]
+    else:
+        resample_filter = resample
+
+    iw, ih = image.size
+    ax, ay = pixel_aspect
+    if scaling == "none":
+        scaled = image
+        new_w, new_h = iw, ih
+    elif scaling == "full-fit":
+        scaled = image.resize((width, height), resample=resample_filter)
+        new_w, new_h = width, height
+    else:
+        scale_w = (width * ax) / iw
+        scale_h = (height * ay) / ih
+        if scaling == "fit-width":
+            factor = scale_w
+        elif scaling == "fit-height":
+            factor = scale_h
+        elif scaling == "fit-min":
+            factor = min(scale_w, scale_h)
+        elif scaling == "fit-max":
+            factor = max(scale_w, scale_h)
+        else:  # compromise
+            factor = (scale_w + scale_h) / 2
+        new_w = max(1, round(iw * factor / ax))
+        new_h = max(1, round(ih * factor / ay))
+        scaled = image if (new_w, new_h) == (iw, ih) else image.resize((new_w, new_h), resample=resample_filter)
+
+    canvas = Image.new("RGB", (width, height), background)
+    if scaling == "full-fit":
+        x = y = 0
+    else:
+        fx, fy = _PLACEMENT_ANCHORS[placement]
+        x = round((width - new_w) * fx)
+        y = round((height - new_h) * fy)
+    canvas.paste(scaled, (x, y))
+    return canvas
+
+
 def scale_image_for_display(image: Image.Image, scale: int) -> Image.Image:
     """Scale a preview image by an integer factor (>= 1) using nearest-neighbor pixels."""
     if scale < 1:
