@@ -1,0 +1,2 @@
+Pillow
+numpy        # needed by zxnext_decode.py, the new dither engine, and --pal-method kmeans|cube|auto (the original converter paths work without)
