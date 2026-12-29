@@ -40,7 +40,7 @@ The mode is `-m` if given, otherwise taken from the `-o` extension (`.scr .shc .
 * `rad` (`to_rad.py`): `128x96`, 4-bit nibble (`16` color), `6,144` B pixels, `4:3` crop; linear row-packed nibbles; palette appended by default (`--no-pal-append` to omit).
 ## Palette selection
 
-Auto palettes for the indexed and nibble modes (`nxi`, `sl2`, `slr`, `rad`) can be chosen with `--pal-method`:
+Auto palettes for the indexed and nibble modes (`nxi`, `sl2`, `slr`, `rad`), and ULANext ink/paper banks for the 256x192 attribute modes with `-u`, can be chosen with `--pal-method`:
 
 * `legacy` (default): the original median-cut / frequency builders.
 * `kmeans`: weighted k-means in OKLab on the Next colour grid (closest-colour fidelity).
@@ -48,6 +48,8 @@ Auto palettes for the indexed and nibble modes (`nxi`, `sl2`, `slr`, `rad`) can 
 * `auto`: `kmeans` for `none`/`bayer`, `cube` for `floyd-steinberg`/`atkinson`.
 
 The new methods draw colours from the 9-bit grid, or the 8-bit grid with `-8`, so an 8-bit file reproduces the preview exactly. `-n` is limited to 2-256 for these modes. Palettes shorter than 256 entries are padded to the full 256-entry palette the 8-bit-index formats require.
+
+For ULANext banks (`scr`, `shc`, `mlt`, `mc` with `-u`), `--pal-method` takes `legacy`, `auto` (`pair`, or `paper` for tier `$FF`), `pair` (cell-pair fit), `pixel`, `independent`, or `paper` (tier `$FF` only). Bank selection also uses the chooser's matched per-cell attributes. New bank methods need a 256x192 mode; SHR with `-u` uses `legacy`.
 
 The same logic is available programmatically through one entry point, including ULANext ink/paper banks:
 
@@ -59,7 +61,7 @@ r = choose_palette(img, PaletteOptions(ulanext_mask=0x0F, mode="mlt"))          
 r = choose_palette(img, PaletteOptions(ulanext_mask=0xFF, bits=8, method="pixel"))  # force a technique
 ```
 
-`method="auto"` resolves from `PaletteOptions.resolve_method()`; any technique can be forced. Bank requests also return per-cell attributes (`assign=True`, the default) chosen with the same cost the banks were fitted for; use them instead of the repo's own attribute chooser. The ULANext bank selection is **not** wired into `zxnext_convert.py`; only the simple-palette `--pal-method` is.
+`method="auto"` resolves from `PaletteOptions.resolve_method()`; any technique can be forced. Bank requests also return per-cell attributes (`assign=True`, the default) chosen with the same cost the banks were fitted for; use them instead of the repo's own attribute chooser. Both the simple-palette and ULANext bank selection are wired into `zxnext_convert.py` through `--pal-method`.
 
 The new methods need `numpy` (`pip install -r requirements.txt`); `legacy` does not. Run the tests with `pip install -r requirements-dev.txt && python -m pytest`.
 

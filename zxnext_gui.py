@@ -46,7 +46,8 @@ DITHER_CHOICES = (
 
 MODE_CHOICES = ("scr", "shc", "shr", "mlt", "mc", "nxi", "sl2", "slr", "rad")
 SL2_RES_CHOICES = ("256x192", "320x256", "640x256")
-PAL_METHOD_CHOICES = ("legacy", "auto", "cube", "kmeans")
+SIMPLE_PAL_METHOD_CHOICES = ("legacy", "auto", "cube", "kmeans")
+BANK_PAL_METHOD_CHOICES = ("legacy", "auto", "pair", "pixel", "independent", "paper")
 DITHER_ENGINE_CHOICES = ("auto", "legacy", "new")
 
 
@@ -103,6 +104,7 @@ class ZXNextGUI(tk.Tk):
         self.scaling = tk.StringVar(value="fit-max")
         self.resample = tk.StringVar(value="bicubic")
         self.placement = tk.StringVar(value="center")
+        self.fix_pixel_aspect = tk.BooleanVar(value=True)
 
         self.dither = tk.StringVar(value="bayer")
         self.dither_engine = tk.StringVar(value="auto")
@@ -277,6 +279,12 @@ class ZXNextGUI(tk.Tk):
         )
         self.placement_cb.grid(row=0, column=5, sticky="w", padx=4)
 
+        self.aspect_chk = ttk.Checkbutton(
+            tab, text="Fix pixel aspect (SHR / SL2 640x256)", variable=self.fix_pixel_aspect,
+            command=self._update_control_states,
+        )
+        self.aspect_chk.grid(row=1, column=0, columnspan=6, sticky="w", pady=(8, 0))
+
     def _build_mode_tab(self, nb: ttk.Notebook) -> None:
         tab = ttk.Frame(nb, padding=8)
         nb.add(tab, text="Mode & ULA")
@@ -344,9 +352,10 @@ class ZXNextGUI(tk.Tk):
         ttk.Entry(tab, textvariable=self.palette_size, width=6).grid(row=0, column=4, padx=(4, 10))
 
         ttk.Label(tab, text="Method:").grid(row=0, column=5, sticky="w")
-        ttk.Combobox(tab, textvariable=self.pal_method, values=PAL_METHOD_CHOICES, state="readonly", width=8).grid(
-            row=0, column=6, padx=4
+        self.pal_method_cb = ttk.Combobox(
+            tab, textvariable=self.pal_method, values=SIMPLE_PAL_METHOD_CHOICES, state="readonly", width=11
         )
+        self.pal_method_cb.grid(row=0, column=6, padx=4)
 
         # Replace row1 in _build_palette_tab with row1 + row2:
         row1 = ttk.Frame(tab)
@@ -520,10 +529,21 @@ class ZXNextGUI(tk.Tk):
         scaling = self.scaling.get()
         self.resample_cb.config(state=tk.DISABLED if scaling == "none" else "readonly")
         self.placement_cb.config(state=tk.DISABLED if scaling == "full-fit" else "readonly")
+        non_square = mode == "shr" or (mode == "sl2" and self.sl2_res.get() == "640x256")
+        self.aspect_chk.config(
+            state=tk.NORMAL if non_square and scaling != "none" else tk.DISABLED
+        )
 
         ulanext_on = self.ula_ext.get() == "ulanext"
         self.ink_entry.config(state=tk.NORMAL if ulanext_on else tk.DISABLED)
         self.paper_entry.config(state=tk.NORMAL if ulanext_on else tk.DISABLED)
+        if ulanext_on:
+            methods = ("legacy",) if mode == "shr" else BANK_PAL_METHOD_CHOICES
+        else:
+            methods = SIMPLE_PAL_METHOD_CHOICES
+        if self.pal_method.get() not in methods:
+            self.pal_method.set("legacy")
+        self.pal_method_cb.config(values=methods, state="readonly")
 
         bb_state = tk.NORMAL if self.ts2068_bright_black.get() else tk.DISABLED
         for w in (self.bb_r_spin, self.bb_g_spin, self.bb_b_spin, self.bb_pick_btn):
@@ -567,6 +587,7 @@ class ZXNextGUI(tk.Tk):
             scaling=self.scaling.get(),
             resample=self.resample.get(),
             placement=self.placement.get(),
+            fix_pixel_aspect=self.fix_pixel_aspect.get(),
             dither=self.dither.get(),
             dither_engine=self.dither_engine.get(),
             dither_gamma=self.dither_gamma.get(),

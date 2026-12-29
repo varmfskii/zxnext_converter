@@ -68,6 +68,10 @@ DITHER_ALIASES: dict[str, str] = {
     "none": "none",
 }
 
+SIMPLE_PAL_METHODS = ("legacy", "auto", "cube", "kmeans")
+BANK_PAL_METHODS = ("legacy", "auto", "pair", "pixel", "independent", "paper")
+PAL_METHOD_CHOICES = SIMPLE_PAL_METHODS + ("pair", "pixel", "independent", "paper")
+
 
 def target_dimensions_for_mode(mode: str, sl2_res: str) -> tuple[int, int]:
     """Return (width, height) for a given screen mode."""
@@ -81,10 +85,11 @@ def target_dimensions_for_mode(mode: str, sl2_res: str) -> tuple[int, int]:
 
 
 def pixel_aspect_for_mode(mode: str, sl2_res: str) -> tuple[float, float]:
-    """Display width/height multiplier of one screen pixel (compensates non-square pixels)."""
-    if mode == "shr":
-        return 2.0, 1.0
-    if mode == "sl2" and sl2_res == "640x256":
+    """Display width/height multiplier of one screen pixel (compensates non-square pixels).
+
+    SHR (512x192) and SL2 640x256 both have pixels twice as tall as wide.
+    """
+    if mode == "shr" or (mode == "sl2" and sl2_res == "640x256"):
         return 1.0, 2.0
     return 1.0, 1.0
 
@@ -113,11 +118,10 @@ def _format_preview_image(
     sl2_res: str,
     scale: int = 1,
 ) -> Image.Image:
-    """Apply display aspect ratio correction (2x vertical for 640x256 SL2, 2x horizontal for SHR) and integer scale."""
-    aspect_x_mult = 2 if mode == "shr" else 1
-    aspect_y_mult = 2 if (mode == "sl2" and sl2_res == "640x256") else 1
+    """Apply display aspect ratio correction (2x vertical for SHR and 640x256 SL2) and integer scale."""
+    aspect_y_mult = 2 if (mode == "shr" or (mode == "sl2" and sl2_res == "640x256")) else 1
     w, h = image.size
-    out_w = w * aspect_x_mult * scale
+    out_w = w * scale
     out_h = h * aspect_y_mult * scale
     if (out_w, out_h) == (w, h):
         return image
@@ -400,13 +404,15 @@ def add_common_io_and_dither_args(
     )
     parser.add_argument(
         "--pal-method",
-        choices=("legacy", "auto", "cube", "kmeans"),
+        choices=PAL_METHOD_CHOICES,
         default="legacy",
         metavar="METHOD",
         help=(
-            "Auto-palette method for indexed/nibble modes: legacy (median cut), "
+            "Auto-palette method. Indexed/nibble modes: legacy (median cut), "
             "kmeans (closest colour), cube (corner anchors + k-means, for dithering), "
-            "or auto (kmeans without dithering, cube with). Needs numpy except legacy."
+            "or auto (kmeans without dithering, cube with). ULANext banks: legacy, "
+            "pair (cell-pair fit), pixel, independent, paper (tier $FF only), or auto "
+            "(pair, or paper for tier $FF). Needs numpy except legacy."
         ),
     )
     parser.add_argument(
@@ -481,6 +487,16 @@ def add_common_io_and_dither_args(
         help=(
             "Where the image sits after fitting: center (default), nw, north, ne, east, "
             "se, south, sw, or west."
+        ),
+    )
+    parser.add_argument(
+        "--fix-pixel-aspect",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        dest="fix_pixel_aspect",
+        help=(
+            "Compensate the non-square pixels of SHR and SL2 640x256 (default: on). "
+            "Use --no-fix-pixel-aspect to treat their pixels as square."
         ),
     )
     parser.add_argument(
@@ -666,6 +682,11 @@ def convert_with_options(args: argparse.Namespace, fixed_mode: str | None = None
     for input_path in args.input_files:
         image = load_image(input_path)
         target_w, target_h = target_dimensions_for_mode(mode, sl2_res)
+        pixel_aspect = (
+            pixel_aspect_for_mode(mode, sl2_res)
+            if getattr(args, "fix_pixel_aspect", True)
+            else (1.0, 1.0)
+        )
         scaled = fit_image_to_target(
             image,
             target_w,
@@ -673,12 +694,13 @@ def convert_with_options(args: argparse.Namespace, fixed_mode: str | None = None
             scaling=getattr(args, "scaling", "fit-max"),
             resample=getattr(args, "resample", "bicubic"),
             placement=getattr(args, "placement", "center"),
-            pixel_aspect=pixel_aspect_for_mode(mode, sl2_res),
+            pixel_aspect=pixel_aspect,
         )
 
         ink_bank: list[RGB] = []
         paper_bank: list[RGB] = []
         ulaplus_palette_64: list[RGB] = []
+        bank_attrs: list[list[int]] | None = None
 
         if nibble_mode:
             if external_pal is not None:
@@ -736,16 +758,44 @@ def convert_with_options(args: argparse.Namespace, fixed_mode: str | None = None
                     )
                     full_palette = quant_ext[:effective_pal_size]
             else:
-                helper_9bit = build_9bit_helper_image(scaled)
                 pair_mode = "shc" if mode == "shr" else mode
-                pairs = find_unconstrained_best_pairs(helper_9bit, mode=pair_mode)
-                ink_bank, paper_bank, full_palette = build_ulanext_banks_from_pairs(
-                    helper_9bit=helper_9bit,
-                    unconstrained_pairs=pairs,
-                    mask=ulanext_mask,
-                    palette_size=effective_pal_size,
-                    bright_black=bright_black_rgb,
-                )
+                if pal_method == "legacy":
+                    helper_9bit = build_9bit_helper_image(scaled)
+                    pairs = find_unconstrained_best_pairs(helper_9bit, mode=pair_mode)
+                    ink_bank, paper_bank, full_palette = build_ulanext_banks_from_pairs(
+                        helper_9bit=helper_9bit,
+                        unconstrained_pairs=pairs,
+                        mask=ulanext_mask,
+                        palette_size=effective_pal_size,
+                        bright_black=bright_black_rgb,
+                    )
+                else:
+                    if mode == "shr":
+                        raise ValueError(
+                            "ULANext bank selection methods other than legacy are not available for SHR; "
+                            "use --pal-method legacy"
+                        )
+                    if pal_method not in BANK_PAL_METHODS:
+                        raise ValueError(
+                            f"--pal-method {pal_method} is for indexed/nibble palettes; for ULANext banks "
+                            "choose legacy, auto, pair, pixel, independent, or paper"
+                        )
+                    from zxnext_gfx.palette_chooser import PaletteOptions, choose_palette
+
+                    result = choose_palette(
+                        scaled,
+                        PaletteOptions(
+                            ulanext_mask=ulanext_mask,
+                            mode=pair_mode,
+                            dither=args.dither,
+                            method=pal_method,
+                            bits=args.pal_bits,
+                            assign=True,
+                        ),
+                    )
+                    ink_bank, paper_bank = result.ink_bank, result.paper_bank
+                    full_palette = ink_bank + paper_bank
+                    bank_attrs = result.attributes
             ext_bytes = build_ulanext_extension(
                 mask=ulanext_mask,
                 ink_bank=ink_bank,
@@ -841,15 +891,20 @@ def convert_with_options(args: argparse.Namespace, fixed_mode: str | None = None
                 base_dump = nibble_payload
                 summary_detail = f"{len(nibble_payload)} nibble bytes ({target_w}x{target_h})"
         elif mode == "shr":
-            c_paper, c_ink, hires_attr = choose_shr_two_colors(
-                image=scaled,
-                ulanext_enabled=ulanext,
-                ulaplus_enabled=ulaplus,
-                palette_16=palette_16,
-                ulaplus_palette_64=ulaplus_palette_64,
-                ink_bank=ink_bank if ulanext else [full_palette[0]],
-                paper_bank=paper_bank if ulanext else [full_palette[-1]],
-            )
+            need_hires_attr = hires_attr_opt or ulanext or ulaplus
+            if need_hires_attr:
+                c_paper, c_ink, hires_attr = choose_shr_two_colors(
+                    image=scaled,
+                    ulanext_enabled=ulanext,
+                    ulaplus_enabled=ulaplus,
+                    palette_16=palette_16,
+                    ulaplus_palette_64=ulaplus_palette_64,
+                    ink_bank=ink_bank if ulanext else [full_palette[0]],
+                    paper_bank=paper_bank if ulanext else [full_palette[-1]],
+                )
+            else:
+                # Without extra options a dump has no colour byte: decode uses $38, black on white.
+                c_paper, c_ink, hires_attr = palette_16[7], palette_16[0], 0x38
             if use_new_dither:
                 dithered_img, linear_bitmap = _dn.dither_shr_two_color(scaled, c_paper, c_ink, dither_opts)
             else:
@@ -861,7 +916,6 @@ def convert_with_options(args: argparse.Namespace, fixed_mode: str | None = None
                     error_clamp=args.error_clamp,
                 )
             bitmap_mem = pack_shr_screen(linear_bitmap)
-            need_hires_attr = hires_attr_opt or ulanext or ulaplus
             hires_tail = bytes([hires_attr & 0xFF]) if need_hires_attr else b""
             base_dump = bitmap_mem + hires_tail
             expected_min_size = 12288
@@ -869,16 +923,20 @@ def convert_with_options(args: argparse.Namespace, fixed_mode: str | None = None
             if hires_tail:
                 summary_detail += f" + {len(hires_tail)} hires attr"
         else:
-            attrs = choose_attributes(
-                image=scaled,
-                mode=mode,
-                ulanext_enabled=ulanext,
-                ulaplus_enabled=ulaplus,
-                mask=ulanext_mask,
-                palette_16=palette_16,
-                ulaplus_palette_64=ulaplus_palette_64,
-                ink_bank=ink_bank,
-                paper_bank=paper_bank,
+            attrs = (
+                bank_attrs
+                if bank_attrs is not None
+                else choose_attributes(
+                    image=scaled,
+                    mode=mode,
+                    ulanext_enabled=ulanext,
+                    ulaplus_enabled=ulaplus,
+                    mask=ulanext_mask,
+                    palette_16=palette_16,
+                    ulaplus_palette_64=ulaplus_palette_64,
+                    ink_bank=ink_bank,
+                    paper_bank=paper_bank,
+                )
             )
             attr_scanlines = expand_attributes_to_scanlines(attrs, mode)
 

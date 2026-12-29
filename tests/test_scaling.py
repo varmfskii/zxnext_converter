@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 from PIL import Image
 
+from zxnext_convert import pixel_aspect_for_mode
 from zxnext_gfx import PLACEMENTS, RESAMPLING_MODES, SCALING_MODES, fit_image_to_target
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -92,13 +93,20 @@ def test_resample_modes():
 
 
 @pytest.mark.parametrize("mode,aspect,target,expected", [
-    ("shr", (2.0, 1.0), (512, 192), (192, 0, 320, 192)),
+    ("shr", (1.0, 2.0), (512, 192), (0, 0, 512, 192)),
     ("sl2-640", (1.0, 2.0), (640, 256), (0, 8, 640, 248)),
 ])
 def test_non_square_pixels_keep_image_proportions(mode, aspect, target, expected):
     img = Image.new("RGB", (160, 120), RED)  # 4:3
     out = fit_image_to_target(img, *target, scaling="fit-min", pixel_aspect=aspect)
     assert out.getbbox() == expected, mode
+
+
+def test_shr_and_sl2_640_share_the_same_tall_pixel_aspect():
+    assert pixel_aspect_for_mode("shr", "256x192") == (1.0, 2.0)
+    assert pixel_aspect_for_mode("sl2", "640x256") == (1.0, 2.0)
+    assert pixel_aspect_for_mode("sl2", "320x256") == (1.0, 1.0)
+    assert pixel_aspect_for_mode("scr", "256x192") == (1.0, 1.0)
 
 
 def test_invalid_names_raise():
@@ -118,6 +126,17 @@ def test_cli_scaling_options(tmp_path):
     r = run(src, "-o", out, "--scaling", "none", "--resample", "nearest", "--placement", "se")
     assert r.returncode == 0, r.stderr
     assert out.stat().st_size == 6912
+    split = tmp_path / "split.png"
+    img = Image.new("RGB", (200, 100), (0, 0, 0))
+    img.paste((255, 255, 255), (0, 0, 10, 100))
+    img.paste((255, 255, 255), (190, 0, 200, 100))
+    img.save(split)
+    fixed = tmp_path / "fixed.shr"
+    square = tmp_path / "square.shr"
+    assert run(split, "-o", fixed, "-m", "shr").returncode == 0
+    assert run(split, "-o", square, "-m", "shr", "--no-fix-pixel-aspect").returncode == 0
+    assert fixed.stat().st_size == square.stat().st_size == 12288
+    assert fixed.read_bytes() != square.read_bytes()
     r = run(src, "-o", tmp_path / "bad.scr", "--scaling", "bogus")
     assert r.returncode != 0
     r = run(src, "-o", tmp_path / "bad.scr", "--resample", "bogus")

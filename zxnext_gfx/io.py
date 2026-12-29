@@ -97,8 +97,8 @@ def fit_image_to_target(
     and ignores pixel_aspect.  placement (center, nw, north, ne, east, se,
     south, sw, west) sets where the image sits on the canvas when it is cropped
     or padded.  pixel_aspect is the display width/height multiplier of one
-    screen pixel (e.g. (1, 2) for SL2 640x256, (2, 1) for SHR) so non-square
-    pixels keep the image proportions.
+    screen pixel (e.g. (1, 2) for SHR and SL2 640x256, whose pixels are twice
+    as tall as wide) so non-square pixels keep the image proportions.
     """
     if scaling not in SCALING_MODES:
         raise ValueError(f"Unknown scaling mode '{scaling}' (choose from {', '.join(SCALING_MODES)})")

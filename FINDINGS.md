@@ -73,11 +73,11 @@ indices) or the classic 16 colours (4-bit indices). Non-square pixels (SHR, 640x
   selection is an untested idea. Both knobs are experimental and off by default.
 * Not tested: ULAplus palettes (same machinery, four small product sets), 4/64 and 64/4 tiers, real photographs, 8-bit
   grids for banks outside $FF, human viewing.
-* ULANext bank selection is available from `choose_palette` but not wired into the CLI.
+* ULANext bank selection is wired into the CLI and GUI through `--pal-method` (bank methods need a 256x192 mode; SHR with `-u` uses legacy banks).
 
 ## Issues found in the original converter during review and NOT fixed here
 
-* SHR preview is doubled horizontally (1024x192); a 512x192 image meant for 4:3 should be 512x384.
+* ~~SHR preview is doubled horizontally (1024x192)~~ Fixed: the SHR preview is now 512x384 (doubled vertically), and SHR uses the same tall-pixel aspect as SL2 640x256.
 * SHR colour solver searches free paper/ink/bright combinations; the hardware selects from a fixed set of pairs by a 3-bit
   value, and `-u` appends a ULANext block FORMAT.md does not define for SHR.
 * 8-bit `.pal` detection: a 256-byte file is read as 128 nine-bit entries (9-bit files have only 0/1 in the second byte).

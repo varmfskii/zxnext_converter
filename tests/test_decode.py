@@ -59,6 +59,13 @@ def test_ulanext_extension(source, tmp_path, mode, extra):
     assert same(r.image, preview) and "ULANext" in r.notes[0]
 
 
+@pytest.mark.parametrize("mode,method", [("scr", "pair"), ("mlt", "pixel")])
+def test_ulanext_new_bank_methods(source, tmp_path, mode, method):
+    preview = convert(source, tmp_path, "-m", mode, "-d", "b", "-u", "--pal-method", method)
+    r = decode_file(tmp_path / f"img.{mode}")
+    assert same(r.image, preview) and "ULANext" in r.notes[0]
+
+
 @pytest.mark.parametrize("mode", ["scr", "mlt"])
 def test_ulaplus_extension(source, tmp_path, mode):
     """ULAplus stores 3-3-2 colours, so blue may differ by one 2-bit step; red, green and the bit pattern may not."""
@@ -89,14 +96,15 @@ def test_shr_with_hires_colour_byte(source, tmp_path):
     preview = convert(source, tmp_path, "-m", "shr", "-d", "b", "--hires-attr")
     r = decode_file(tmp_path / "img.shr")
     assert r.image.size == (512, 192) and r.normalized.size == (512, 384)
-    assert same(r.image, preview.resize((512, 192), Image.NEAREST))           # the preview doubles each pixel sideways
+    assert same(r.image, preview.resize((512, 192), Image.NEAREST))           # the preview doubles each pixel vertically
 
 
 def test_shr_without_colour_byte_defaults_to_black_on_white(source, tmp_path):
-    convert(source, tmp_path, "-m", "shr", "-d", "b")
+    preview = convert(source, tmp_path, "-m", "shr", "-d", "b")
     r = decode_file(tmp_path / "img.shr")
     assert {tuple(c) for c in np.unique(np.asarray(r.image).reshape(-1, 3), axis=0)} <= {(0, 0, 0), (215, 215, 215)}
     assert "no hires colour byte" in r.notes[0]
+    assert same(r.image, preview.resize((512, 192), Image.NEAREST))           # not reversed: the dump uses black on white
 
 
 def test_shr_ulanext_warns_it_is_best_effort():
@@ -105,6 +113,14 @@ def test_shr_ulanext_warns_it_is_best_effort():
     r = decode(data, "shr")
     assert any("best-effort" in w for w in r.warnings)
 
+
+def test_pal_method_rejects_wrong_palette_kind(source, tmp_path):
+    r = subprocess.run([sys.executable, str(ROOT / "zxnext_convert.py"), "-m", "nxi", "--pal-method", "pair",
+                        "-D", str(tmp_path), str(source)], capture_output=True, text=True, cwd=ROOT)
+    assert r.returncode != 0 and "not available" in (r.stdout + r.stderr)
+    r = subprocess.run([sys.executable, str(ROOT / "zxnext_convert.py"), "-m", "scr", "-u", "--pal-method", "kmeans",
+                        "-D", str(tmp_path), str(source)], capture_output=True, text=True, cwd=ROOT)
+    assert r.returncode != 0 and "indexed/nibble" in (r.stdout + r.stderr)
 
 # ---------------------------------------------------------------------- detection ---
 
